@@ -105,8 +105,8 @@ func TestCreateEventHandlerDBRoundtrip(t *testing.T) {
 	body, _ := json.Marshal(eventReq{
 		Slug: "dubrovnik-oct-2026", Name: "IRL Dubrovnik October 2026",
 		Country: "Croatia", City: "Dubrovnik", HotelName: "Hotel Excelsior",
-		Timezone: "Europe/Paris", StartDate: "2026-10-12", EndDate: "2026-10-16",
-		SubmissionDeadlineLocal: "2026-10-01T17:00", ReminderDaysBefore: 3,
+		Timezone: "Europe/Paris", StartDate: "2099-10-12", EndDate: "2099-10-16",
+		SubmissionDeadlineLocal: "2099-10-01T17:00", ReminderDaysBefore: 3,
 		WeeklyReminders: true, ReminderHour: 9,
 	})
 	r := httptest.NewRequest(http.MethodPost, "/api/admin/events", bytes.NewReader(body))
@@ -123,11 +123,11 @@ func TestCreateEventHandlerDBRoundtrip(t *testing.T) {
 	if len(e.Days) != 5 {
 		t.Errorf("want 5 generated days, got %d", len(e.Days))
 	}
-	if e.SubmissionDeadline.UTC() != time.Date(2026, 10, 1, 15, 0, 0, 0, time.UTC) {
+	if e.SubmissionDeadline.UTC() != time.Date(2099, 10, 1, 15, 0, 0, 0, time.UTC) {
 		t.Errorf("deadline not converted to UTC: %s", e.SubmissionDeadline)
 	}
 	if e.IsPast {
-		t.Error("a 2026 event should not be past")
+		t.Error("a 2099 event should not be past")
 	}
 
 	// Duplicate slug → 409.

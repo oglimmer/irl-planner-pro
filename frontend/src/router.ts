@@ -36,6 +36,15 @@ export const router = createRouter({
       meta: { requiresAuth: true },
     },
     {
+      // Breakout-session planning for an event. One page for everybody; the
+      // backend decides per call what the caller may see and do (organizers
+      // are admins plus the people named per event), so there is no admin meta.
+      path: '/events/:slug/breakouts',
+      component: () => import('./views/BreakoutsView.vue'),
+      props: true,
+      meta: { requiresAuth: true },
+    },
+    {
       // First-login confirm step. requiresAuth so the guard loads a fresh user;
       // hideChrome to keep the onboarding screen focused.
       path: '/welcome',

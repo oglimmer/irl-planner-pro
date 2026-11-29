@@ -67,6 +67,9 @@ export interface Event {
   reminderHour: number
   dailyActivityEmail: boolean
   imageUrl: string // '' when no image; carries a ?v=<etag> cache-buster
+  // Breakout-session planning phase; 'off' hides the feature from attendees.
+  // Only the by-id / by-slug event reads carry it (lists leave it unset).
+  breakoutPhase?: BreakoutPhase
   isPast: boolean
   days: EventDay[]
   createdAt: string
@@ -337,3 +340,96 @@ export interface BuildInfo {
 // The /api/version response and the frontend's own baked-in build info share
 // the same shape.
 export type BackendBuildInfo = BuildInfo
+
+// --- Breakout sessions (/events/:slug/breakouts) ----------------------------
+
+// The planning phases, in order. Organizers move the phase by hand.
+export type BreakoutPhase = 'off' | 'proposals' | 'review' | 'interest' | 'scheduling' | 'published'
+// open = anyone who states interest is in; approval = an organizer approves
+// each person; assigned = organizers put the people in.
+export type BreakoutAccess = 'open' | 'approval' | 'assigned'
+export type BreakoutStatus = 'proposed' | 'approved' | 'rejected'
+export type BreakoutRole = '' | 'driver' | 'needed' | 'suggested'
+// must = need to be there; want = would like to; curious = no problem to miss it.
+export type BreakoutInterest = '' | 'must' | 'want' | 'curious'
+export type BreakoutDecision = '' | 'approved' | 'declined'
+export type BreakoutAttendance = 'yes' | 'pending' | 'no'
+
+export interface PersonRef {
+  id: string
+  name: string
+  email: string
+}
+
+// A time window. Date and times are event-local wall-clock values.
+export interface BreakoutSlot {
+  id: string
+  date: string // YYYY-MM-DD
+  startTime: string // HH:MM
+  endTime: string // HH:MM
+  label: string
+}
+
+export type BreakoutSlotInput = Omit<BreakoutSlot, 'id'>
+
+// One person's full relation to a session (organizer view only).
+export interface BreakoutPerson extends PersonRef {
+  role: BreakoutRole
+  interest: BreakoutInterest
+  decision: BreakoutDecision
+  attendance: BreakoutAttendance
+}
+
+// A session as the caller may see it. The backend empties what the caller may
+// not see: slotId/attendees before the schedule is published, people and
+// suggested for non-organizers.
+export interface BreakoutSession {
+  id: string
+  title: string
+  description: string
+  access: BreakoutAccess
+  status: BreakoutStatus
+  slotId: string | null
+  proposedBy: PersonRef | null
+  drivers: PersonRef[]
+  needed: PersonRef[]
+  suggested: PersonRef[]
+  counts: { must: number; want: number; curious: number }
+  myRole: BreakoutRole
+  myInterest: BreakoutInterest
+  myAttendance: BreakoutAttendance
+  isMine: boolean
+  canEdit: boolean
+  attendees: PersonRef[]
+  people: BreakoutPerson[]
+}
+
+export interface BreakoutSessionInput {
+  title: string
+  description: string
+  access: BreakoutAccess
+  driverIds: string[]
+  neededIds: string[]
+  suggestedIds: string[]
+}
+
+// A person who must be in two or more sessions that share a slot.
+export interface BreakoutConflict {
+  slotId: string
+  person: PersonRef
+  sessionIds: string[]
+}
+
+// The whole breakout picture for the caller. Every breakout API call returns it.
+export interface BreakoutState {
+  phase: BreakoutPhase
+  openProposals: boolean // true = everybody may propose topics in phase 1
+  isOrganizer: boolean
+  isPast: boolean
+  canPropose: boolean
+  organizers: PersonRef[]
+  people: PersonRef[] // picker directory: the event's attendees
+  slots: BreakoutSlot[]
+  sessions: BreakoutSession[]
+  conflicts: BreakoutConflict[] // organizers only
+}

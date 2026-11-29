@@ -151,6 +151,14 @@ wrapper with `ApiError`). nginx serves the SPA and proxies `/api` in prod.
   migration re-runs on every boot, so it would resurrect removed attendees). The
   legacy `event_roster` table still exists but is unused — do not write to it.
   (Reminders/non-responders come from `event_attendees`, not `event_roster`.)
+- **Breakout sessions have a third role and a phase gate** (`breakouts.go`,
+  DESIGN.md §18). Organizers are admins **plus** the per-event
+  `breakout_organizers`, so the routes sit in the plain authenticated group and
+  every handler checks the role itself — do not move them under
+  `requireAdminMiddleware`. Attendance is **derived** from role + interest +
+  decision + the session's access mode (`breakoutAttendance`), never stored. What
+  a non-organizer may see is decided in `buildBreakoutSession` (the schedule is
+  hidden until the phase is `published`); the SPA only renders what it gets.
 - **Conditional form rules are enforced server-side** in `submissions.go`, not
   just in the Vue form — never trust the client. Fields outside the chosen
   `attending` branch are blanked on write. See DESIGN.md §8 for the full matrix.

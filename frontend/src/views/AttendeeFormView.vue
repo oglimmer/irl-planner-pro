@@ -187,6 +187,24 @@ const departureIndependentLabel = computed(() =>
 const lockedByAdmin = ref(false)
 
 const eventEnded = computed(() => event.value?.isPast ?? false)
+
+// One line on the breakout-sessions link, matching the planning phase.
+const breakoutsLine = computed(() => {
+  switch (event.value?.breakoutPhase) {
+    case 'proposals':
+      return 'Topics are being collected. See them or propose one.'
+    case 'review':
+      return 'The organizers are reviewing the topics.'
+    case 'interest':
+      return 'Tell us which sessions you want to be in.'
+    case 'scheduling':
+      return 'The organizers are building the schedule.'
+    case 'published':
+      return 'The schedule is ready. See where you go.'
+    default:
+      return ''
+  }
+})
 const readOnly = computed(() => eventEnded.value || lockedByAdmin.value)
 
 // The RSVP deadline has passed but the event itself is still open, so edits are
@@ -561,6 +579,17 @@ onMounted(load)
         <span class="count-caption">{{ deadlineBlock.caption }}</span>
       </aside>
     </header>
+
+    <!-- Shown once the organizers have started the breakout planning. -->
+    <RouterLink
+      v-if="event.breakoutPhase && event.breakoutPhase !== 'off'"
+      :to="`/events/${event.slug}/breakouts`"
+      class="breakouts-link"
+    >
+      <span class="breakouts-eyebrow">Breakout sessions</span>
+      <span class="breakouts-text">{{ breakoutsLine }}</span>
+      <span class="breakouts-arrow" aria-hidden="true">→</span>
+    </RouterLink>
 
     <p v-if="eventEnded" class="locked">
       This event has ended — your response can no longer be edited. Contact the
@@ -958,6 +987,41 @@ onMounted(load)
   font-weight: 600;
   letter-spacing: 0.24em;
   text-transform: uppercase;
+  color: var(--muted);
+}
+
+.breakouts-link {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 16px;
+  padding: 14px 18px;
+  margin: 0 0 24px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  background: var(--panel);
+  color: var(--text);
+  text-decoration: none;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.breakouts-link:hover {
+  border-color: var(--accent);
+  background: rgb(var(--accent-rgb) / 0.06);
+}
+.breakouts-eyebrow {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--accent-2);
+}
+.breakouts-text {
+  flex: 1 1 220px;
+  font-size: 13.5px;
+  color: var(--text-soft);
+}
+.breakouts-arrow {
   color: var(--muted);
 }
 

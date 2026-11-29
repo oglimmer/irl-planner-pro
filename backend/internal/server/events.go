@@ -49,7 +49,8 @@ type Event struct {
 	ReminderBody          string     `json:"reminderBody"`
 	FlightReminderSubject string     `json:"flightReminderSubject"`
 	FlightReminderBody    string     `json:"flightReminderBody"`
-	ImageURL              string     `json:"imageUrl"` // "" when no image; carries a ?v=<etag> cache-buster
+	BreakoutPhase         string     `json:"breakoutPhase"` // breakout planning phase, "off" = feature hidden; set via the breakouts API (breakouts.go)
+	ImageURL              string     `json:"imageUrl"`      // "" when no image; carries a ?v=<etag> cache-buster
 	IsPast                bool       `json:"isPast"`
 	Days                  []EventDay `json:"days"`
 	CreatedAt             time.Time  `json:"createdAt"`

@@ -4,6 +4,13 @@ import type {
   AuthConfig,
   BackendBuildInfo,
   AttendeeImportResult,
+  BreakoutDecision,
+  BreakoutInterest,
+  BreakoutPhase,
+  BreakoutSessionInput,
+  BreakoutSlotInput,
+  BreakoutState,
+  BreakoutStatus,
   Dashboard,
   Event,
   EventInput,
@@ -153,6 +160,80 @@ export const api = {
     }),
   myActivity: (slug: string) =>
     request<ActivityEntry[]>(`/api/events/${slug}/activity`),
+
+  // Breakout-session planning. Every call answers with the caller's fresh
+  // BreakoutState, so views replace their copy instead of patching it. The
+  // backend decides per call what the caller may do (phase + organizer status).
+  getBreakouts: (slug: string) => request<BreakoutState>(`/api/events/${slug}/breakouts`),
+  saveBreakoutSettings: (slug: string, data: { phase?: BreakoutPhase; openProposals?: boolean }) =>
+    request<BreakoutState>(`/api/events/${slug}/breakouts/settings`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+  saveBreakoutOrganizers: (slug: string, userIds: string[]) =>
+    request<BreakoutState>(`/api/events/${slug}/breakouts/organizers`, {
+      method: 'PUT',
+      body: JSON.stringify({ userIds }),
+    }),
+  createBreakoutSession: (slug: string, data: BreakoutSessionInput) =>
+    request<BreakoutState>(`/api/events/${slug}/breakouts/sessions`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  updateBreakoutSession: (slug: string, sessionId: string, data: BreakoutSessionInput) =>
+    request<BreakoutState>(`/api/events/${slug}/breakouts/sessions/${sessionId}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+  setBreakoutSessionStatus: (slug: string, sessionId: string, status: BreakoutStatus) =>
+    request<BreakoutState>(`/api/events/${slug}/breakouts/sessions/${sessionId}/status`, {
+      method: 'PUT',
+      body: JSON.stringify({ status }),
+    }),
+  // slotId null takes the session off the schedule.
+  setBreakoutSessionSlot: (slug: string, sessionId: string, slotId: string | null) =>
+    request<BreakoutState>(`/api/events/${slug}/breakouts/sessions/${sessionId}/slot`, {
+      method: 'PUT',
+      body: JSON.stringify({ slotId }),
+    }),
+  // The caller's own interest ('' clears it).
+  setBreakoutInterest: (slug: string, sessionId: string, interest: BreakoutInterest) =>
+    request<BreakoutState>(`/api/events/${slug}/breakouts/sessions/${sessionId}/interest`, {
+      method: 'PUT',
+      body: JSON.stringify({ interest }),
+    }),
+  // Organizer call on one person: approve / decline / clear, or fix their interest.
+  setBreakoutPerson: (
+    slug: string,
+    sessionId: string,
+    userId: string,
+    data: { decision?: BreakoutDecision; interest?: BreakoutInterest },
+  ) =>
+    request<BreakoutState>(`/api/events/${slug}/breakouts/sessions/${sessionId}/people/${userId}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+  createBreakoutSlot: (slug: string, data: BreakoutSlotInput) =>
+    request<BreakoutState>(`/api/events/${slug}/breakouts/slots`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  updateBreakoutSlot: (slug: string, slotId: string, data: BreakoutSlotInput) =>
+    request<BreakoutState>(`/api/events/${slug}/breakouts/slots/${slotId}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+  deleteBreakoutSlot: (slug: string, slotId: string) =>
+    request<BreakoutState>(`/api/events/${slug}/breakouts/slots/${slotId}`, { method: 'DELETE' }),
+
+  // Organizers: let the backend place the approved sessions so that as few
+  // people as possible must be in two sessions at once. keepPlaced leaves
+  // sessions that already have a slot where they are. The result is a draft.
+  suggestBreakoutSchedule: (slug: string, keepPlaced: boolean) =>
+    request<BreakoutState>(`/api/events/${slug}/breakouts/schedule/suggest`, {
+      method: 'POST',
+      body: JSON.stringify({ keepPlaced }),
+    }),
 
   // Admin event management.
   listEvents: (scope: 'current' | 'past' | 'all' = 'current') =>

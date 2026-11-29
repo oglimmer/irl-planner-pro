@@ -121,6 +121,7 @@ onMounted(async () => {
         </div>
         <div class="head-actions">
           <button type="button" class="btn secondary" @click="copyShareUrl">{{ copied ? 'Copied!' : 'Copy link' }}</button>
+          <RouterLink :to="`/events/${event.slug}/breakouts`" class="btn secondary">Breakouts</RouterLink>
           <RouterLink :to="`/admin/events/${event.id}/edit`" class="btn secondary">Edit</RouterLink>
         </div>
       </div>

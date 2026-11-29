@@ -30,6 +30,14 @@ const (
 	actionFollowupSent          = "message.followup_sent"
 	actionFlightFollowupSent    = "message.flight_followup_sent"
 	actionNotificationsSaved    = "notifications.saved"
+
+	// Breakout-session planning (breakouts.go). All "admin" category.
+	actionBreakoutPhaseChanged      = "breakout.phase_changed"
+	actionBreakoutOrganizersSaved   = "breakout.organizers_saved"
+	actionBreakoutSessionProposed   = "breakout.session_proposed"
+	actionBreakoutSessionUpdated    = "breakout.session_updated"
+	actionBreakoutSessionReviewed   = "breakout.session_reviewed"
+	actionBreakoutScheduleSuggested = "breakout.schedule_suggested"
 )
 
 // Activity categories classify *what was done*, not who did it. A participant

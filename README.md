@@ -6,7 +6,9 @@ Admins (IRL team) configure an event once; employees sign in with Google SSO
 conditional logic. The app tracks non-responders, sends invitations + tz-aware
 reminders over **email or Slack**, logs all activity, and exports responses.
 Events can carry a cover image, and the admin activity timeline is filterable by
-participant vs. admin actions.
+participant vs. admin actions. Each event can also plan its **breakout sessions**
+(collect topics → review → collect interest → build and publish the schedule) at
+`/events/<slug>/breakouts`.
 
 See **[DESIGN.md](./DESIGN.md)** for the full architecture & reference.
 

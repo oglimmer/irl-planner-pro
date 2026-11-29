@@ -152,6 +152,8 @@ irl-planner-pro/
 │           ├── activity.go        activity_log writes + read endpoints
 │           ├── reminders.go       scheduler + reminders + daily digest + reminder_log
 │           ├── notify.go          immediate admin activity notifications (§9.2)
+│           ├── breakouts.go       breakout-session planning: phases, topics, interest, schedule (§18)
+│           ├── breakouts_suggest.go  schedule suggestion: fewest-clashes placement (§18.4)
 │           ├── timeutil.go        event-tz <-> UTC helpers, "is past" / "today"
 │           ├── mcp.go             MCP server + tool registrations
 │           ├── oauth.go           OAuth 2.1 authorize/token + discovery
@@ -169,6 +171,8 @@ irl-planner-pro/
 │       │   ├── EventEditView.vue      admin: configure event + days + tz + reminders
 │       │   ├── EventDashboardView.vue admin: Responses / Activity / Attendees tabs
 │       │   ├── AttendeeFormView.vue   employee: conditional form + My-activity (/events/:slug)
+│       │   ├── BreakoutsView.vue      everybody: breakout-session planning (/events/:slug/breakouts, §18)
+│       │   ├── breakouts/             its parts: OrganizerDesk, ScheduleBoard, SessionCard, SessionEditor
 │       │   ├── WelcomeView.vue         first-login profile confirm (/welcome)
 │       │   ├── ProfileView.vue         edit own name + allergies (/profile)
 │       │   ├── UsersView.vue          admin: list users, promote/demote
@@ -577,6 +581,51 @@ CREATE TABLE message_send_log (
 `ok`), not that it was delivered — asynchronous email bounces and Slack delivery
 are not tracked.
 
+### 5.12 Breakout tables
+Breakout-session planning (§18) adds two columns on `events` and four tables
+(migration 0021). Rooms are not modelled; a slot is a time window only.
+
+```sql
+ALTER TABLE events ADD COLUMN breakout_phase TEXT NOT NULL DEFAULT 'off';
+    -- off | proposals | review | interest | scheduling | published
+ALTER TABLE events ADD COLUMN breakout_open_proposals BOOLEAN NOT NULL DEFAULT true;
+    -- true: everybody may propose topics; false: organizers only
+
+CREATE TABLE breakout_organizers (        -- non-admin organizers, per event
+    event_id UUID REFERENCES events(id), user_id UUID REFERENCES users(id),
+    PRIMARY KEY (event_id, user_id)
+);
+
+CREATE TABLE breakout_slots (             -- a time window on one event day
+    id UUID PRIMARY KEY, event_id UUID REFERENCES events(id),
+    slot_date  DATE NOT NULL,             -- event-local calendar date
+    start_time TEXT NOT NULL,             -- event-local "HH:MM"
+    end_time   TEXT NOT NULL,
+    label      TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE breakout_sessions (
+    id UUID PRIMARY KEY, event_id UUID REFERENCES events(id),
+    title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+    access  TEXT NOT NULL,                -- open | approval | assigned
+    status  TEXT NOT NULL,                -- proposed | approved | rejected
+    slot_id UUID REFERENCES breakout_slots(id) ON DELETE SET NULL,  -- NULL = not scheduled
+    proposed_by UUID REFERENCES users(id) ON DELETE SET NULL
+);
+
+CREATE TABLE breakout_session_people (    -- one row per (session, person)
+    session_id UUID REFERENCES breakout_sessions(id), user_id UUID REFERENCES users(id),
+    role     TEXT NOT NULL DEFAULT '',    -- '' | driver | needed | suggested   (set with the session)
+    interest TEXT NOT NULL DEFAULT '',    -- '' | must | want | curious        (the person's own answer)
+    decision TEXT NOT NULL DEFAULT '',    -- '' | approved | declined          (an organizer's call)
+    PRIMARY KEY (session_id, user_id)
+);
+```
+
+The three columns of `breakout_session_people` have three different writers and
+never overwrite each other; a row with all three empty is deleted. Slot times
+are event-local wall-clock strings, so no zone conversion is involved (§6.3).
+
 ---
 
 ## 6. Authentication & access control
@@ -617,11 +666,19 @@ Two roles:
 | Export CSV | — | ✓ |
 | Configure reminders / daily digest | — | ✓ |
 | Promote/demote admins | — | ✓ |
+| Breakouts: read, propose a topic, state own interest (when the phase allows, §18) | ✓ | ✓ |
+| Breakouts: move the phase, review topics, decide on people, build the schedule | organizers only | ✓ |
+| Breakouts: name the organizers of an event | — | ✓ |
 
 Enforced by chi middleware: `authMiddleware` (verifies JWT, loads user, checks
 `token_version`) then `requireAdminMiddleware` on the admin route group. The
 frontend router `beforeEach` guard mirrors this for UX (redirect to `/login`, 403
 page for non-admins) but the **backend is the source of truth**.
+
+**Breakout organizers** are a third, per-event role: every admin, plus the users
+named in `breakout_organizers` for that event. Because a non-admin can hold it,
+the breakout routes sit in the plain authenticated group and each handler checks
+the role itself (`breakoutContext` / `organizerContext` in `breakouts.go`).
 
 **Past-event edits.** Employees may create/edit their own submission only while
 the event is current/upcoming (`end_date >= today`). Once an event is past, the
@@ -675,6 +732,25 @@ GET  /api/events/:slug/submission      caller's own submission (404 if none)
 PUT  /api/events/:slug/submission      create/update own submission (upsert; 403 if event is past)
 GET  /api/events/:slug/activity        caller's OWN activity entries for this event
 ```
+
+### Breakout sessions (any signed-in user; handlers check phase + organizer role, §18)
+```
+GET    /api/events/:slug/breakouts                              the caller's view: phase, sessions, own answers; + slots/attendees once published; + everything for organizers
+PUT    /api/events/:slug/breakouts/settings                     { phase?, openProposals? }                       organizers
+PUT    /api/events/:slug/breakouts/organizers                   { userIds }  replace the named organizers        admins
+POST   /api/events/:slug/breakouts/sessions                     propose a topic (organizers: any time, approved at once)
+PUT    /api/events/:slug/breakouts/sessions/:id                 edit topic / access / people (proposer until reviewed; organizers always)
+PUT    /api/events/:slug/breakouts/sessions/:id/status          { status: proposed|approved|rejected }           organizers
+PUT    /api/events/:slug/breakouts/sessions/:id/slot            { slotId | null }                                organizers
+PUT    /api/events/:slug/breakouts/sessions/:id/interest        { interest: must|want|curious|"" }  own answer, "interest" phase only
+PUT    /api/events/:slug/breakouts/sessions/:id/people/:userId  { decision?, interest? }                         organizers
+POST   /api/events/:slug/breakouts/slots                        { date, startTime, endTime, label }              organizers
+PUT    /api/events/:slug/breakouts/slots/:slotId                                                                 organizers
+DELETE /api/events/:slug/breakouts/slots/:slotId                sessions in it go back to "not scheduled"        organizers
+POST   /api/events/:slug/breakouts/schedule/suggest             { keepPlaced? }  place the approved sessions with the fewest clashes (§18.4)  organizers
+```
+Every breakout call answers with the caller's fresh state, so the SPA replaces
+its copy instead of patching it.
 
 ### Admin (requireAdmin)
 
@@ -1126,6 +1202,7 @@ add an existing employee directly (`POST /api/events/:id/attendees/{userId}`).
 /profile                       ProfileView        (any signed-in user; edit name + allergies)
 /events/:slug                  AttendeeFormView   (any signed-in @oglimmer.com user)   ← the shareable URL
                                  — includes a "My activity" panel (own log only)
+/events/:slug/breakouts        BreakoutsView      (any signed-in user; organizers get their desk on top, §18)
 /admin/events                  EventListView      (admin; current vs Past tabs)
 /admin/events/new              EventEditView      (admin)
 /admin/events/:id/edit         EventEditView      (admin)
@@ -1330,6 +1407,15 @@ adding a backend path, update **both** the ingress `paths` in `values.yaml` **an
   rendering (own vs all, after-deadline badge), event-tz date formatting,
   current/Past split, and auth-guard redirects. `npm run check` (typecheck + lint +
   test) gates CI.
+- **Breakout sessions** (§18) — backend: the pure rules (attendance, visibility,
+  write rules, clashes, schedule suggestion) run without a database; DB-backed
+  tests walk the whole planning run and the rules around it (event scoping of
+  session and slot ids, the past-event lock, named organizers, unknown and
+  archived people, request validation) and call every route through the real
+  router without a login, as an attendee and as an admin. Frontend: one test file
+  per piece of the page (`BreakoutsView`, `OrganizerDesk`, `ScheduleBoard` incl.
+  drag and drop, `SessionCard`, `SessionEditor`, `PeoplePicker`, `useBreakouts`,
+  `lib/breakouts`), built on the shared builders in `src/test/breakouts.ts`.
 - **MCP** — integration tests for the OAuth PKCE happy path + rejection of bad
   redirect URIs, `/mcp` rejecting unauthenticated and non-admin callers, each read
   tool returning the same data as its REST sibling, and write tools writing an
@@ -1497,3 +1583,105 @@ The reasoning behind the choices baked into the sections above.
     review what they submitted entirely over MCP. Each tool only
     exposes what the same user could already do in the SPA, and the whole surface
     is off unless configured. → §14, §16.
+
+---
+
+## 18. Breakout sessions
+
+Offsites have breakout sessions. This feature plans **which sessions are held,
+who wants to see what, and who goes where**. Rooms are out of scope.
+
+### 18.1 Phases
+One planning run per event, stored in `events.breakout_phase`. The organizers
+move the phase by hand, in any direction; nothing moves on a timer.
+
+| Phase | What happens | What a non-organizer may write |
+|---|---|---|
+| `off` | Planning not started; the page is empty for everybody else | nothing |
+| `proposals` | Topics are collected | propose a topic, edit their own undecided topic — only when `breakout_open_proposals` is true |
+| `review` | Organizers approve / reject / edit the topics | nothing |
+| `interest` | Everybody answers per approved session | their own interest |
+| `scheduling` | Organizers decide on people and place sessions in slots | nothing |
+| `published` | The schedule and who is in each session are visible to all | nothing |
+
+Organizers (§6.2) may do everything in every phase — add and edit sessions,
+change statuses, decisions and slots — so a late fix never needs a phase rewind.
+A session an organizer adds is `approved` at once.
+
+### 18.2 A session
+- **Topic** and optional details.
+- **Driven by** 1…n people (required), **needed** 0…n people, **probably
+  interested** 0…n people — the three `role` values. A person holds one role per
+  session (driver > needed > suggested).
+- **Access**: `open` (self invite), `approval` (interest needs an organizer's
+  yes), `assigned` (organizers put the people in; no self-stated interest).
+
+### 18.3 Who is in a session
+Attendance is **derived**, never stored (`breakoutAttendance`):
+
+1. an organizer's `decision` wins: `declined` → out, `approved` → in;
+2. else a `driver` or `needed` person is in;
+3. else a stated interest counts by access: `open` → in, `approval` → pending,
+   `assigned` → out.
+
+Approving somebody with no relation yet is how organizers assign people.
+
+### 18.4 The schedule and clashes
+Organizers create slots (event day + start + end, event-local) and place each
+approved session in one. A **clash** is a person who *must* attend (driver,
+needed, or interest `must`, and not declined) two sessions in the same slot;
+the organizer desk lists them. Softer overlaps (`want` / `curious`) are not
+flagged — the published schedule tells the person they are in two sessions at
+that time and they choose. Publishing with open clashes is allowed after a
+warning.
+
+**Moving a session by hand.** In the draft schedule an organizer drags a
+session onto another slot, or onto "Not scheduled yet" / the bar that sticks to
+the bottom of the window while a placed session is dragged. It is native HTML
+drag and drop in `ScheduleBoard.vue` (no library) and calls the same
+`PUT …/sessions/:id/slot` as the per-session drop-down, which stays as the way
+for keyboards and touch screens, where native drag and drop does not work.
+
+**Schedule suggestion** (`breakouts_suggest.go`). "Suggest schedule" places the
+approved sessions for the organizer; the result is written to the same draft
+and stays editable by hand. Placing sessions so that nobody must be in two at
+once is graph colouring (sessions = nodes, shared people = edges, slots =
+colours) — NP-hard in general, but an offsite has a few dozen sessions, so a
+heuristic is enough:
+
+1. **Cost of two sessions sharing a slot** = sum over the people in both.
+   Each person has a *pull* per session: 3 = must (driver, needed, interest
+   `must`), 2 = `want` or put in by an organizer, 1 = `curious`, 0 = not in.
+   must × must is a hard clash (cost 1,000,000); every other pair costs the
+   product of the two pulls (1–6). So hard clashes are removed first, then the
+   softer overlaps, strongest first.
+2. **Greedy placement**: the session with the highest total cost to all others
+   goes first (it is the hardest to place); each session takes the slot that
+   adds the least cost, the emptier slot on a tie.
+3. **Local search**: repeat any single move or two-session swap that lowers the
+   cost — or keeps it and spreads the sessions more evenly over the slots —
+   until nothing helps.
+
+The result is deterministic. "Place the rest" (`keepPlaced`) runs the same
+search but never moves a session that already has a slot. The clash list the
+organizers see uses the hard rule only, so it and the suggestion agree on what
+a clash is.
+
+### 18.5 What a non-organizer can see
+- Sessions: approved ones, their own proposals in any status, and — while
+  topics are collected and reviewed — everybody's open proposals (so the same
+  topic is not proposed twice).
+- Slots, a session's slot and its attendee list: **only once published**. The
+  schedule is a draft until then.
+- Never: the per-person interest/decision detail, the "probably interested"
+  list of other people's topics, the clashes.
+
+All of this is enforced in `buildBreakoutSession` on the server; the SPA only
+renders what it is given.
+
+### 18.6 Not built (yet)
+No notifications when a phase opens, no automatic assignment of people to
+sessions, no capacity limit per session, no MCP tools, no CSV export. Phase
+changes, topic proposals/edits/reviews, organizer changes and schedule
+suggestion runs are written to the activity log; interest clicks, decisions and
+single slot moves are not.

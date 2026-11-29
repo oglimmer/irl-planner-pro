@@ -8,7 +8,9 @@ services:
     volumes:
       - db_data:/var/lib/postgresql/data
     ports:
-      - 5432:5432
+      # Host port only (the backend always uses db:5432 inside the network). Set
+      # DB_PORT in .env when 5432 is already taken on your machine.
+      - "${DB_PORT:-5432}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-irl}"]
       interval: 3s
