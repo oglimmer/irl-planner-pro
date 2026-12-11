@@ -163,8 +163,9 @@ func upsertDirectoryUser(ctx context.Context, q db.Exec, email, first, last stri
 // in each event's own timezone, so this can't be a single SQL predicate. It is
 // idempotent (ON CONFLICT DO NOTHING); because it only ever runs when the user is
 // first created, it never resurrects someone an admin later removed.
+// Invite-only events are skipped: their attendee list is admin-managed.
 func addUserToOpenEvents(ctx context.Context, q db.Exec, userID string, now time.Time) error {
-	rows, err := q.QueryContext(ctx, `SELECT id, end_date, timezone FROM events`)
+	rows, err := q.QueryContext(ctx, `SELECT id, end_date, timezone FROM events WHERE NOT invite_only`)
 	if err != nil {
 		return err
 	}
@@ -371,4 +372,69 @@ func headerIndices(rec []string) (nameIdx, emailIdx int) {
 		}
 	}
 	return nameIdx, emailIdx
+}
+
+// --- event visibility --------------------------------------------------------
+//
+// Who may see an event (and so open it, RSVP, or get it listed): admins see all;
+// everyone else sees only the events whose attendee list they are on, plus the
+// events where they are a breakout organizer. This applies to every event, not
+// just invite-only ones — removing someone from an event also hides it from them.
+
+// eventVisibleSQL returns a SQL boolean predicate that is true when the user
+// (bound at userParam) may see the event whose id is eventIDExpr; isAdminParam
+// is a bound boolean that short-circuits to true for admins.
+func eventVisibleSQL(eventIDExpr, userParam, isAdminParam string) string {
+	return "(" + isAdminParam + "::boolean" +
+		" OR EXISTS (SELECT 1 FROM event_attendees vea WHERE vea.event_id = " + eventIDExpr + " AND vea.user_id = " + userParam + ")" +
+		" OR EXISTS (SELECT 1 FROM breakout_organizers vbo WHERE vbo.event_id = " + eventIDExpr + " AND vbo.user_id = " + userParam + "))"
+}
+
+// canSeeEvent reports whether the user may see the event with the given id.
+func canSeeEvent(ctx context.Context, q db.Exec, u *User, eventID string) (bool, error) {
+	if u == nil {
+		return false, nil
+	}
+	if u.IsAdmin {
+		return true, nil
+	}
+	var ok bool
+	err := q.QueryRowContext(ctx,
+		`SELECT `+eventVisibleSQL("$1", "$2", "$3"), eventID, u.ID, u.IsAdmin).Scan(&ok)
+	return ok, err
+}
+
+// requireEventAccessMiddleware guards the attendee-facing /events/{slug}/...
+// routes: a caller who may not see the event gets the same 404 as for an
+// unknown slug, so an uninvited user can't even confirm the event exists.
+// Must be mounted inside the authMiddleware group (it needs currentUser).
+func (a *App) requireEventAccessMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		u := currentUser(r)
+		if u != nil && u.IsAdmin {
+			next.ServeHTTP(w, r)
+			return
+		}
+		slug := strings.ToLower(chi.URLParam(r, "slug"))
+		var eventID string
+		err := a.DB.QueryRowContext(r.Context(), `SELECT id FROM events WHERE slug = $1`, slug).Scan(&eventID)
+		if err == sql.ErrNoRows {
+			writeErr(w, http.StatusNotFound, "event not found")
+			return
+		}
+		if err != nil {
+			serverErr(w, r, err, "db error")
+			return
+		}
+		ok, err := canSeeEvent(r.Context(), a.DB, u, eventID)
+		if err != nil {
+			serverErr(w, r, err, "db error")
+			return
+		}
+		if !ok {
+			writeErr(w, http.StatusNotFound, "event not found")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }

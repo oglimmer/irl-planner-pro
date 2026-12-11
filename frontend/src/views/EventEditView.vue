@@ -31,6 +31,7 @@ const form = reactive<EventInput>({
   weeklyReminders: true,
   reminderHour: 9,
   dailyActivityEmail: false,
+  inviteOnly: false,
 })
 
 // Day types keyed by YYYY-MM-DD, preserved across range edits where possible.
@@ -135,6 +136,7 @@ async function loadForEdit() {
       weeklyReminders: e.weeklyReminders,
       reminderHour: e.reminderHour,
       dailyActivityEmail: e.dailyActivityEmail,
+      inviteOnly: e.inviteOnly,
     })
     existingImageUrl.value = e.imageUrl
     removeExisting.value = false
@@ -370,6 +372,21 @@ onMounted(async () => {
             </button>
           </div>
         </div>
+      </fieldset>
+
+      <!-- Who is invited ───────────────────────────────────── -->
+      <fieldset class="section">
+        <legend class="section-title">Who is invited</legend>
+        <label class="check">
+          <input v-model="form.inviteOnly" type="checkbox">
+          <span>Invite only</span>
+        </label>
+        <p class="section-note muted">
+          Only people on the attendee list see this event and get its messages.
+          When this is on, people who sign in for the first time later are
+          <strong>not</strong> added automatically. Add them on the attendee list.
+          When it is off, new people join this event on their first sign-in.
+        </p>
       </fieldset>
 
       <!-- Reminders ─────────────────────────────────────────── -->

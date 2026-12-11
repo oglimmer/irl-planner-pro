@@ -112,30 +112,37 @@ func NewRouter(app *App) http.Handler {
 			r.Get("/me", app.handleMe)
 			r.Put("/me", app.handleUpdateMe)
 
-			// Attendee-facing. Any signed-in user (everyone is invited).
+			// Attendee-facing. /active-events lists only the events the caller
+			// may see (attendee list, breakout organizer, or admin).
 			r.Get("/active-events", app.handleListCurrentEvents)
-			r.Get("/events/{slug}", app.handleGetEventBySlug)
-			r.Get("/events/{slug}/submission", app.handleGetMySubmission)
-			r.Put("/events/{slug}/submission", app.handlePutMySubmission)
-			r.Get("/events/{slug}/activity", app.handleMyActivity)
 
-			// Breakout-session planning (breakouts.go). Slug-keyed and open to
-			// any signed-in user for reads; every write checks the planning
-			// phase and the caller's organizer status in its handler, because
-			// a non-admin can be a breakout organizer for one event.
-			r.Get("/events/{slug}/breakouts", app.handleGetBreakouts)
-			r.Put("/events/{slug}/breakouts/settings", app.handleSaveBreakoutSettings)
-			r.Put("/events/{slug}/breakouts/organizers", app.handleSaveBreakoutOrganizers)
-			r.Post("/events/{slug}/breakouts/sessions", app.handleCreateBreakoutSession)
-			r.Put("/events/{slug}/breakouts/sessions/{sessionId}", app.handleUpdateBreakoutSession)
-			r.Put("/events/{slug}/breakouts/sessions/{sessionId}/status", app.handleSetBreakoutSessionStatus)
-			r.Put("/events/{slug}/breakouts/sessions/{sessionId}/slot", app.handleSetBreakoutSessionSlot)
-			r.Put("/events/{slug}/breakouts/sessions/{sessionId}/interest", app.handleSetBreakoutInterest)
-			r.Put("/events/{slug}/breakouts/sessions/{sessionId}/people/{userId}", app.handleSetBreakoutPerson)
-			r.Post("/events/{slug}/breakouts/slots", app.handleCreateBreakoutSlot)
-			r.Put("/events/{slug}/breakouts/slots/{slotId}", app.handleUpdateBreakoutSlot)
-			r.Delete("/events/{slug}/breakouts/slots/{slotId}", app.handleDeleteBreakoutSlot)
-			r.Post("/events/{slug}/breakouts/schedule/suggest", app.handleSuggestBreakoutSchedule)
+			// Slug-keyed event routes: requireEventAccessMiddleware 404s a
+			// caller who is not on the event (see canSeeEvent in attendees.go).
+			r.Group(func(r chi.Router) {
+				r.Use(app.requireEventAccessMiddleware)
+				r.Get("/events/{slug}", app.handleGetEventBySlug)
+				r.Get("/events/{slug}/submission", app.handleGetMySubmission)
+				r.Put("/events/{slug}/submission", app.handlePutMySubmission)
+				r.Get("/events/{slug}/activity", app.handleMyActivity)
+
+				// Breakout-session planning (breakouts.go). Slug-keyed and open to
+				// any signed-in user for reads; every write checks the planning
+				// phase and the caller's organizer status in its handler, because
+				// a non-admin can be a breakout organizer for one event.
+				r.Get("/events/{slug}/breakouts", app.handleGetBreakouts)
+				r.Put("/events/{slug}/breakouts/settings", app.handleSaveBreakoutSettings)
+				r.Put("/events/{slug}/breakouts/organizers", app.handleSaveBreakoutOrganizers)
+				r.Post("/events/{slug}/breakouts/sessions", app.handleCreateBreakoutSession)
+				r.Put("/events/{slug}/breakouts/sessions/{sessionId}", app.handleUpdateBreakoutSession)
+				r.Put("/events/{slug}/breakouts/sessions/{sessionId}/status", app.handleSetBreakoutSessionStatus)
+				r.Put("/events/{slug}/breakouts/sessions/{sessionId}/slot", app.handleSetBreakoutSessionSlot)
+				r.Put("/events/{slug}/breakouts/sessions/{sessionId}/interest", app.handleSetBreakoutInterest)
+				r.Put("/events/{slug}/breakouts/sessions/{sessionId}/people/{userId}", app.handleSetBreakoutPerson)
+				r.Post("/events/{slug}/breakouts/slots", app.handleCreateBreakoutSlot)
+				r.Put("/events/{slug}/breakouts/slots/{slotId}", app.handleUpdateBreakoutSlot)
+				r.Delete("/events/{slug}/breakouts/slots/{slotId}", app.handleDeleteBreakoutSlot)
+				r.Post("/events/{slug}/breakouts/schedule/suggest", app.handleSuggestBreakoutSchedule)
+			})
 
 			// Admin-only.
 			r.Group(func(r chi.Router) {

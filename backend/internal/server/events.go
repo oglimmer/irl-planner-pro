@@ -40,6 +40,9 @@ type Event struct {
 	WeeklyReminders         bool      `json:"weeklyReminders"`
 	ReminderHour            int       `json:"reminderHour"`
 	DailyActivityEmail      bool      `json:"dailyActivityEmail"`
+	// InviteOnly stops later-created users from being auto-added to this event
+	// (addUserToOpenEvents). The attendee list is then fully admin-managed.
+	InviteOnly bool `json:"inviteOnly"`
 	// Message templates for the Messaging tab. Empty string ⇒ no override; the
 	// backend renders a generated default instead (see messaging.go). Edited via
 	// PUT /api/admin/events/{id}/messaging.
@@ -58,22 +61,26 @@ type Event struct {
 }
 
 type eventReq struct {
-	Slug                    string     `json:"slug"`
-	Name                    string     `json:"name"`
-	Country                 string     `json:"country"`
-	City                    string     `json:"city"`
-	HotelName               string     `json:"hotelName"`
-	HotelAddress            string     `json:"hotelAddress"`
-	HotelLink               string     `json:"hotelLink"`
-	Timezone                string     `json:"timezone"`
-	StartDate               string     `json:"startDate"`
-	EndDate                 string     `json:"endDate"`
-	SubmissionDeadlineLocal string     `json:"submissionDeadlineLocal"`
-	ReminderDaysBefore      int        `json:"reminderDaysBefore"`
-	WeeklyReminders         bool       `json:"weeklyReminders"`
-	ReminderHour            int        `json:"reminderHour"`
-	DailyActivityEmail      bool       `json:"dailyActivityEmail"`
-	Days                    []EventDay `json:"days"` // optional override of day types
+	Slug                    string `json:"slug"`
+	Name                    string `json:"name"`
+	Country                 string `json:"country"`
+	City                    string `json:"city"`
+	HotelName               string `json:"hotelName"`
+	HotelAddress            string `json:"hotelAddress"`
+	HotelLink               string `json:"hotelLink"`
+	Timezone                string `json:"timezone"`
+	StartDate               string `json:"startDate"`
+	EndDate                 string `json:"endDate"`
+	SubmissionDeadlineLocal string `json:"submissionDeadlineLocal"`
+	ReminderDaysBefore      int    `json:"reminderDaysBefore"`
+	WeeklyReminders         bool   `json:"weeklyReminders"`
+	ReminderHour            int    `json:"reminderHour"`
+	DailyActivityEmail      bool   `json:"dailyActivityEmail"`
+	// InviteOnly is a pointer so an update that omits it keeps the stored
+	// value (COALESCE in the UPDATE) instead of resetting it to false; on
+	// create, omitted means false.
+	InviteOnly *bool      `json:"inviteOnly"`
+	Days       []EventDay `json:"days"` // optional override of day types
 }
 
 // validateAndNormalize checks the request and returns the parsed start/end
@@ -234,11 +241,11 @@ func (a *App) handleCreateEvent(w http.ResponseWriter, r *http.Request) {
 	err = tx.QueryRowContext(r.Context(),
 		`INSERT INTO events (slug, name, country, city, hotel_name, hotel_address, hotel_link, timezone,
 		        start_date, end_date, submission_deadline, reminder_days_before,
-		        weekly_reminders, reminder_hour, daily_activity_email, created_by)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id`,
+		        weekly_reminders, reminder_hour, daily_activity_email, created_by, invite_only)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,COALESCE($17::boolean, false)) RETURNING id`,
 		req.Slug, req.Name, req.Country, req.City, req.HotelName, req.HotelAddress, req.HotelLink, req.Timezone,
 		start, end, deadlineUTC, req.ReminderDaysBefore, req.WeeklyReminders, req.ReminderHour,
-		req.DailyActivityEmail, user.ID).Scan(&id)
+		req.DailyActivityEmail, user.ID, req.InviteOnly).Scan(&id)
 	if err != nil {
 		metrics.EventMutationsTotal.WithLabelValues("create", "error").Inc()
 		if isUniqueViolation(err) {
@@ -314,11 +321,11 @@ func (a *App) handleUpdateEvent(w http.ResponseWriter, r *http.Request) {
 		`UPDATE events SET slug=$1, name=$2, country=$3, city=$4, hotel_name=$5, hotel_address=$6,
 		        hotel_link=$7, timezone=$8, start_date=$9, end_date=$10, submission_deadline=$11,
 		        reminder_days_before=$12, weekly_reminders=$13, reminder_hour=$14,
-		        daily_activity_email=$15, updated_at=now()
+		        daily_activity_email=$15, invite_only=COALESCE($17::boolean, invite_only), updated_at=now()
 		   WHERE id=$16`,
 		req.Slug, req.Name, req.Country, req.City, req.HotelName, req.HotelAddress, req.HotelLink, req.Timezone,
 		start, end, deadlineUTC, req.ReminderDaysBefore, req.WeeklyReminders, req.ReminderHour,
-		req.DailyActivityEmail, id)
+		req.DailyActivityEmail, id, req.InviteOnly)
 	if err != nil {
 		metrics.EventMutationsTotal.WithLabelValues("update", "error").Inc()
 		if isUniqueViolation(err) {
@@ -373,16 +380,17 @@ func (a *App) handleGetEventBySlug(w http.ResponseWriter, r *http.Request) {
 
 // ActiveEvent is a current (non-past) event annotated with the caller's own RSVP
 // state. It drives the prominent "upcoming offsite" card every signed-in user
-// sees right after login. Because this is a company offsite tool, every user is
-// always considered invited, so this read is available to non-admins too.
+// sees right after login. Only events the caller may see are returned: admins
+// see all; everyone else sees the events whose attendee list they are on
+// (see canSeeEvent).
 type ActiveEvent struct {
 	Event
 	HasSubmitted bool   `json:"hasSubmitted"`
 	MyAttending  string `json:"myAttending"` // "yes" | "no" | "not_sure", or "" when not yet submitted
 }
 
-// handleListCurrentEvents returns the current (non-past) events, soonest first,
-// each annotated with the caller's RSVP state. Any signed-in user may call it.
+// handleListCurrentEvents returns the current (non-past) events the caller may
+// see, soonest first, each annotated with the caller's RSVP state.
 func (a *App) handleListCurrentEvents(w http.ResponseWriter, r *http.Request) {
 	user := currentUser(r)
 	rows, err := a.DB.QueryContext(r.Context(),
@@ -391,7 +399,8 @@ func (a *App) handleListCurrentEvents(w http.ResponseWriter, r *http.Request) {
 		   FROM events e
 		   LEFT JOIN submissions s ON s.event_id = e.id AND s.user_id = $1
 		   LEFT JOIN event_images i ON i.event_id = e.id
-		  ORDER BY e.start_date ASC`, user.ID)
+		  WHERE `+eventVisibleSQL("e.id", "$1", "$2")+`
+		  ORDER BY e.start_date ASC`, user.ID, user.IsAdmin)
 	if err != nil {
 		serverErr(w, r, err, "db error")
 		return

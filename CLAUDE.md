@@ -151,6 +151,11 @@ wrapper with `ApiError`). nginx serves the SPA and proxies `/api` in prod.
   migration re-runs on every boot, so it would resurrect removed attendees). The
   legacy `event_roster` table still exists but is unused — do not write to it.
   (Reminders/non-responders come from `event_attendees`, not `event_roster`.)
+  **Visibility follows membership**: a non-admin only sees (lists, opens, RSVPs
+  to) events they are an attendee or breakout organizer of (`canSeeEvent` /
+  `requireEventAccessMiddleware` in `attendees.go`); others get a 404. An
+  **invite-only** event (`events.invite_only`) is skipped by
+  `addUserToOpenEvents`, so new users are not auto-added to it.
 - **Breakout sessions have a third role and a phase gate** (`breakouts.go`,
   DESIGN.md §18). Organizers are admins **plus** the per-event
   `breakout_organizers`, so the routes sit in the plain authenticated group and

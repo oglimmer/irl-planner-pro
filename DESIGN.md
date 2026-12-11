@@ -343,6 +343,19 @@ category. Removing an attendee unlinks them only (their directory record and any
 submission are kept) and sticks, since the only writers are these create-time
 seeds.
 
+**Visibility follows membership.** A non-admin sees an event — in
+`/api/active-events`, on every `/api/events/{slug}/...` route
+(`requireEventAccessMiddleware`) and in the MCP user tools — only when they are
+on its attendee list or are one of its breakout organizers (`canSeeEvent`,
+server/attendees.go). Anyone else gets the same 404 as for an unknown slug, so
+they can neither see it nor RSVP onto it. Emails and Slack DMs already go only to
+the attendee list.
+
+**Invite-only events** (`events.invite_only`, migration 0022) opt out of
+`addUserToOpenEvents`: a user created after the event is *not* linked onto it.
+Use it when only a subset is invited (create the event, then remove everyone not
+invited); the list then changes only by admin action.
+
 ### 5.5 `submissions`
 One submission per (event, user). Holds all form fields including the conditional
 travel block.

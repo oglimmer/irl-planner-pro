@@ -66,6 +66,8 @@ export interface Event {
   weeklyReminders: boolean
   reminderHour: number
   dailyActivityEmail: boolean
+  // Invite only: users created later are not auto-added to this event.
+  inviteOnly: boolean
   imageUrl: string // '' when no image; carries a ?v=<etag> cache-buster
   // Breakout-session planning phase; 'off' hides the feature from attendees.
   // Only the by-id / by-slug event reads carry it (lists leave it unset).
@@ -101,6 +103,8 @@ export interface EventInput {
   weeklyReminders: boolean
   reminderHour: number
   dailyActivityEmail: boolean
+  // Invite only: users created later are not auto-added to this event.
+  inviteOnly: boolean
   days?: EventDay[]
 }
 

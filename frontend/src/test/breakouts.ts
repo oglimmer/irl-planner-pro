@@ -74,6 +74,7 @@ export function makeEvent(over: Partial<Event> = {}): Event {
     weeklyReminders: false,
     reminderHour: 9,
     dailyActivityEmail: false,
+    inviteOnly: false,
     imageUrl: '',
     isPast: false,
     days: [],

@@ -202,6 +202,7 @@ type mcpCreateEventIn struct {
 	WeeklyReminders         *bool  `json:"weeklyReminders,omitempty" jsonschema:"send a weekly reminder to non-responders (default true)"`
 	ReminderHour            *int   `json:"reminderHour,omitempty" jsonschema:"hour-of-day 0-23 in the event timezone for reminders (default 9)"`
 	DailyActivityEmail      *bool  `json:"dailyActivityEmail,omitempty" jsonschema:"send a daily activity summary to the IRL team email (default false); admins set their own per-event notifications in the app"`
+	InviteOnly              *bool  `json:"inviteOnly,omitempty" jsonschema:"invite only (default false): people who sign in for the first time later are NOT added automatically; admins manage the attendee list by hand"`
 }
 
 // mcpUpdateEventIn is a partial update: only the fields present are changed; the
@@ -225,6 +226,7 @@ type mcpUpdateEventIn struct {
 	WeeklyReminders         *bool   `json:"weeklyReminders,omitempty"`
 	ReminderHour            *int    `json:"reminderHour,omitempty"`
 	DailyActivityEmail      *bool   `json:"dailyActivityEmail,omitempty"`
+	InviteOnly              *bool   `json:"inviteOnly,omitempty" jsonschema:"invite only: new users are not auto-added to this event"`
 }
 
 type mcpRosterRow struct {
@@ -366,12 +368,17 @@ func (a *App) resolveEventRef(ctx context.Context, ref string) (*Event, error) {
 	return nil, fmt.Errorf("event %q not found", ref)
 }
 
-// activeEventRefs returns the slugs of the active (non-past) events, soonest
-// first — used to resolve the implicit event for the user tools and to list the
+// activeEventRefs returns the slugs of the active (non-past) events the user
+// may see, soonest first — used to resolve the implicit event for the user tools and to list the
 // choices when there's more than one.
-func (a *App) activeEventRefs(ctx context.Context, now time.Time) ([]string, error) {
+func (a *App) activeEventRefs(ctx context.Context, u *User, now time.Time) ([]string, error) {
+	if u == nil {
+		return nil, errors.New("unauthenticated")
+	}
 	rows, err := a.DB.QueryContext(ctx,
-		`SELECT slug, timezone, end_date FROM events ORDER BY start_date ASC`)
+		`SELECT e.slug, e.timezone, e.end_date FROM events e
+		  WHERE `+eventVisibleSQL("e.id", "$1", "$2")+`
+		  ORDER BY e.start_date ASC`, u.ID, u.IsAdmin)
 	if err != nil {
 		return nil, fmt.Errorf("db error: %w", err)
 	}
@@ -402,10 +409,24 @@ func (a *App) activeEventRefs(ctx context.Context, now time.Time) ([]string, err
 // given, otherwise the sole active event. With no ref and zero-or-many active
 // events it returns a guiding error rather than guessing.
 func (a *App) resolveUserEventRef(ctx context.Context, ref string) (*Event, error) {
+	u := userFromCtx(ctx)
 	if strings.TrimSpace(ref) != "" {
-		return a.resolveEventRef(ctx, ref)
+		e, err := a.resolveEventRef(ctx, ref)
+		if err != nil {
+			return nil, err
+		}
+		// Same rule as the SPA's requireEventAccessMiddleware: an event the
+		// caller may not see answers exactly like an unknown one.
+		ok, err := canSeeEvent(ctx, a.DB, u, e.ID)
+		if err != nil {
+			return nil, fmt.Errorf("db error: %w", err)
+		}
+		if !ok {
+			return nil, fmt.Errorf("event %q not found", strings.TrimSpace(ref))
+		}
+		return e, nil
 	}
-	slugs, err := a.activeEventRefs(ctx, time.Now())
+	slugs, err := a.activeEventRefs(ctx, u, time.Now())
 	if err != nil {
 		return nil, err
 	}
@@ -507,7 +528,8 @@ func (a *App) listEventsForUser(ctx context.Context, user *User) (*mcp.CallToolR
 		        e.start_date, e.end_date, e.submission_deadline, s.attending
 		   FROM events e
 		   LEFT JOIN submissions s ON s.event_id = e.id AND s.user_id = $1
-		  ORDER BY e.start_date ASC`, user.ID)
+		  WHERE `+eventVisibleSQL("e.id", "$1", "$2")+`
+		  ORDER BY e.start_date ASC`, user.ID, user.IsAdmin)
 	if err != nil {
 		return nil, nil, fmt.Errorf("db error: %w", err)
 	}
@@ -847,6 +869,9 @@ func (a *App) addToolCreateEvent(s *mcp.Server) {
 		if in.DailyActivityEmail != nil {
 			req.DailyActivityEmail = *in.DailyActivityEmail
 		}
+		if in.InviteOnly != nil {
+			req.InviteOnly = in.InviteOnly
+		}
 
 		start, end, deadlineUTC, days, verr := req.validateAndNormalize()
 		if verr != nil {
@@ -868,11 +893,11 @@ func (a *App) addToolCreateEvent(s *mcp.Server) {
 		err = tx.QueryRowContext(ctx,
 			`INSERT INTO events (slug, name, country, city, hotel_name, hotel_address, hotel_link, timezone,
 			        start_date, end_date, submission_deadline, reminder_days_before,
-			        weekly_reminders, reminder_hour, daily_activity_email, created_by)
-			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id`,
+			        weekly_reminders, reminder_hour, daily_activity_email, created_by, invite_only)
+			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,COALESCE($17::boolean, false)) RETURNING id`,
 			req.Slug, req.Name, req.Country, req.City, req.HotelName, req.HotelAddress, req.HotelLink, req.Timezone,
 			start, end, deadlineUTC, req.ReminderDaysBefore, req.WeeklyReminders, req.ReminderHour,
-			req.DailyActivityEmail, user.ID).Scan(&id)
+			req.DailyActivityEmail, user.ID, req.InviteOnly).Scan(&id)
 		if err != nil {
 			metrics.EventMutationsTotal.WithLabelValues("create", "error").Inc()
 			if isUniqueViolation(err) {
@@ -941,6 +966,7 @@ func (a *App) addToolUpdateEvent(s *mcp.Server) {
 			WeeklyReminders:         cur.WeeklyReminders,
 			ReminderHour:            cur.ReminderHour,
 			DailyActivityEmail:      cur.DailyActivityEmail,
+			InviteOnly:              &cur.InviteOnly,
 		}
 		if in.Slug != nil {
 			req.Slug = *in.Slug
@@ -987,6 +1013,9 @@ func (a *App) addToolUpdateEvent(s *mcp.Server) {
 		if in.DailyActivityEmail != nil {
 			req.DailyActivityEmail = *in.DailyActivityEmail
 		}
+		if in.InviteOnly != nil {
+			req.InviteOnly = in.InviteOnly
+		}
 
 		start, end, deadlineUTC, days, verr := req.validateAndNormalize()
 		if verr != nil {
@@ -1008,11 +1037,11 @@ func (a *App) addToolUpdateEvent(s *mcp.Server) {
 			`UPDATE events SET slug=$1, name=$2, country=$3, city=$4, hotel_name=$5, hotel_address=$6,
 			        hotel_link=$7, timezone=$8, start_date=$9, end_date=$10, submission_deadline=$11,
 			        reminder_days_before=$12, weekly_reminders=$13, reminder_hour=$14,
-			        daily_activity_email=$15, updated_at=now()
+			        daily_activity_email=$15, invite_only=COALESCE($17::boolean, invite_only), updated_at=now()
 			   WHERE id=$16`,
 			req.Slug, req.Name, req.Country, req.City, req.HotelName, req.HotelAddress, req.HotelLink, req.Timezone,
 			start, end, deadlineUTC, req.ReminderDaysBefore, req.WeeklyReminders, req.ReminderHour,
-			req.DailyActivityEmail, cur.ID); err != nil {
+			req.DailyActivityEmail, cur.ID, req.InviteOnly); err != nil {
 			metrics.EventMutationsTotal.WithLabelValues("update", "error").Inc()
 			if isUniqueViolation(err) {
 				return nil, nil, errors.New("an event with that slug already exists")
